@@ -1,4 +1,8 @@
-import { Color, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
+import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createSkyDome } from './render/sky';
+import { updateLighting } from './render/uniforms';
+import { defaultParams } from './sim/params';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -30,14 +34,25 @@ async function main(): Promise<void> {
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = ACESFilmicToneMapping;
   renderer.onDeviceLost = (info) => showError(`GPU device lost: ${info.message}`);
   document.body.prepend(renderer.domElement);
 
+  const params = defaultParams();
+  updateLighting(params);
+  renderer.toneMappingExposure = params.exposure;
+
   const scene = new Scene();
-  scene.background = new Color(0x0b1520);
   const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.3, 30_000);
   camera.position.set(48, 14, 22);
-  camera.lookAt(0, 2, 0);
+  scene.add(createSkyDome(20_000));
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 2, 0);
+  controls.enableDamping = true;
+  controls.minDistance = 6;
+  controls.maxDistance = 500;
+  controls.maxPolarAngle = Math.PI / 2 - 0.01;
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -45,7 +60,10 @@ async function main(): Promise<void> {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  renderer.setAnimationLoop(() => renderer.render(scene, camera));
+  renderer.setAnimationLoop(() => {
+    controls.update();
+    renderer.render(scene, camera);
+  });
 }
 
 main().catch((err: unknown) => {
