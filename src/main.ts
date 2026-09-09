@@ -1,8 +1,13 @@
-import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
+import { ACESFilmicToneMapping, Mesh, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createPolarGrid } from './render/grid';
+import { createOceanMaterial } from './render/oceanMaterial';
 import { createSkyDome } from './render/sky';
-import { updateLighting } from './render/uniforms';
+import { lighting, updateLighting } from './render/uniforms';
 import { defaultParams } from './sim/params';
+
+const GRID_RADIUS = 9000; // metres
+const MIN_EYE_HEIGHT = 2.5;
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -45,7 +50,10 @@ async function main(): Promise<void> {
   const scene = new Scene();
   const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.3, 30_000);
   camera.position.set(48, 14, 22);
-  scene.add(createSkyDome(20_000));
+  const { geometry } = createPolarGrid(GRID_RADIUS);
+  const ocean = new Mesh(geometry, createOceanMaterial(GRID_RADIUS));
+  ocean.frustumCulled = false; // the vertex shader moves everything
+  scene.add(createSkyDome(20_000), ocean);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 2, 0);
@@ -62,6 +70,9 @@ async function main(): Promise<void> {
 
   renderer.setAnimationLoop(() => {
     controls.update();
+    camera.position.y = Math.max(camera.position.y, MIN_EYE_HEIGHT);
+    // The grid follows the camera. Snapping to 25 cm stops the vertices from swimming.
+    lighting.gridOrigin.value.set(Math.round(camera.position.x * 4) / 4, Math.round(camera.position.z * 4) / 4);
     renderer.render(scene, camera);
   });
 }
