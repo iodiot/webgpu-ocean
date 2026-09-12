@@ -4,6 +4,7 @@ import { createPolarGrid } from './render/grid';
 import { createOceanMaterial } from './render/oceanMaterial';
 import { createSkyDome } from './render/sky';
 import { lighting, updateLighting } from './render/uniforms';
+import { OceanSim } from './sim/OceanSim';
 import { defaultParams } from './sim/params';
 
 const GRID_RADIUS = 9000; // metres
@@ -44,14 +45,19 @@ async function main(): Promise<void> {
   document.body.prepend(renderer.domElement);
 
   const params = defaultParams();
-  updateLighting(params);
-  renderer.toneMappingExposure = params.exposure;
+  const sim = new OceanSim(renderer);
+  const apply = (spectrumChanged: boolean) => {
+    sim.setParams(params, spectrumChanged);
+    updateLighting(params);
+    renderer.toneMappingExposure = params.exposure;
+  };
+  apply(true);
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.3, 30_000);
   camera.position.set(48, 14, 22);
-  const { geometry } = createPolarGrid(GRID_RADIUS);
-  const ocean = new Mesh(geometry, createOceanMaterial(GRID_RADIUS));
+  const { geometry, spacing } = createPolarGrid(GRID_RADIUS);
+  const ocean = new Mesh(geometry, createOceanMaterial(sim.displacement, sim.derivatives, spacing, GRID_RADIUS));
   ocean.frustumCulled = false; // the vertex shader moves everything
   scene.add(createSkyDome(20_000), ocean);
 
@@ -62,17 +68,32 @@ async function main(): Promise<void> {
   controls.maxDistance = 500;
   controls.maxPolarAngle = Math.PI / 2 - 0.01;
 
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      params.paused = !params.paused;
+      e.preventDefault();
+    }
+  });
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  renderer.setAnimationLoop(() => {
+  let last = performance.now();
+  let time = 0;
+  renderer.setAnimationLoop((now: number) => {
+    const dtMs = now - last;
+    last = now;
+    // Clamp dt so coming back to a background tab doesn't jump the waves.
+    if (!params.paused) time += Math.min(dtMs / 1000, 1 / 20) * params.timeScale;
+
     controls.update();
     camera.position.y = Math.max(camera.position.y, MIN_EYE_HEIGHT);
     // The grid follows the camera. Snapping to 25 cm stops the vertices from swimming.
     lighting.gridOrigin.value.set(Math.round(camera.position.x * 4) / 4, Math.round(camera.position.z * 4) / 4);
+
+    sim.update(time);
     renderer.render(scene, camera);
   });
 }

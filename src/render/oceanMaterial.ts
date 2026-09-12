@@ -1,8 +1,9 @@
 import {
-  Fn, abs, attribute, cameraPosition, dot, exp, float, length, max, mix, normalize, pow, reflect, saturate,
-  smoothstep, varying, vec3,
+  Fn, abs, attribute, cameraPosition, dot, exp, float, length, log2, max, mix, normalize, pow, reflect, saturate,
+  smoothstep, texture, varying, vec2, vec3,
 } from 'three/tsl';
-import { DoubleSide, MeshBasicNodeMaterial } from 'three/webgpu';
+import { DoubleSide, MeshBasicNodeMaterial, type StorageTexture } from 'three/webgpu';
+import { CASCADE_SIZES, FFT_SIZE } from '../sim/params';
 import { skyColor } from './sky';
 import { lighting } from './uniforms';
 
@@ -10,7 +11,7 @@ const DEEP_COLOR = vec3(0.002, 0.016, 0.026);
 const SCATTER_COLOR = vec3(0.02, 0.17, 0.14);
 
 // Unlit material with all the shading done by hand; three still does tone mapping and sRGB.
-export function createOceanMaterial(gridRadius: number): MeshBasicNodeMaterial {
+export function createOceanMaterial(displacement: StorageTexture[], derivatives: StorageTexture[], gridSpacing: number, gridRadius: number): MeshBasicNodeMaterial {
   const { sunDir, sunColor, overcast, fogDensity, gridOrigin } = lighting;
   const material = new MeshBasicNodeMaterial({ side: DoubleSide });
   material.fog = false;
@@ -18,12 +19,39 @@ export function createOceanMaterial(gridRadius: number): MeshBasicNodeMaterial {
   // The mesh stays at the origin and gets moved under the camera here. Read the raw attribute:
   // positionLocal is replaced by positionNode.
   const baseXZ = attribute<'vec3'>('position', 'vec3').xz.add(gridOrigin);
-  const position = vec3(baseXZ.x, 0, baseXZ.y);
-  material.positionNode = position;
-  const vWorld = varying(position);
+  const vertexDisplacement = Fn(() => {
+    const dist = length(baseXZ.sub(cameraPosition.xz));
+    const spacing = max(dist.mul(gridSpacing), 0.01); // metres between vertices here
+    const d = vec3(0).toVar();
+    CASCADE_SIZES.forEach((L, c) => {
+      const lod = log2(max(spacing.div(L / FFT_SIZE), 1)); // don't sample finer than the mesh
+      d.addAssign(texture(displacement[c]!, baseXZ.div(L)).level(lod).xyz);
+    });
+    return vec3(baseXZ.x.add(d.x), d.y, baseXZ.y.add(d.z));
+  })();
+  material.positionNode = vertexDisplacement;
+
+  // The textures are looked up at the undisplaced position.
+  const vBase = varying(baseXZ);
+  const vWorld = varying(vertexDisplacement);
 
   material.colorNode = Fn(() => {
-    const n = vec3(0, 1, 0);
+    const deriv = vec3(0).toVar();
+    const jac = vec2(0).toVar();
+    CASCADE_SIZES.forEach((L, c) => {
+      const uv = vBase.div(L);
+      const s = texture(derivatives[c]!, uv);
+      deriv.addAssign(vec3(s.x, s.y, 0));
+      jac.addAssign(s.zw);
+    });
+
+    // The surface is stretched sideways by the displacement, so divide the slopes by that.
+    const n = normalize(vec3(
+      deriv.x.negate().div(max(jac.x.add(1), 0.2)),
+      1,
+      deriv.y.negate().div(max(jac.y.add(1), 0.2)),
+    )).toVar();
+
     const toEye = cameraPosition.sub(vWorld);
     const dist = length(toEye).toVar();
     const v = toEye.div(dist).toVar();
@@ -36,7 +64,7 @@ export function createOceanMaterial(gridRadius: number): MeshBasicNodeMaterial {
     const r = reflect(v.negate(), n);
     const reflected = skyColor(normalize(vec3(r.x, abs(r.y), r.z)), false);
 
-    // GGX sun glint
+    // GGX sun glint. Far away the mips smooth out the small waves, so add roughness back.
     const roughness = mix(0.07, 0.3, smoothstep(0, 4000, dist));
     const a2 = roughness.mul(roughness);
     const h = normalize(l.add(v));
