@@ -1,6 +1,6 @@
 import {
-  Fn, cos, exp, float, instanceIndex, int, length, max, mix, pow, select, sin, sqrt, textureStore,
-  uniform, uint, uvec2, vec2, vec4, instancedArray,
+  Fn, cos, exp, float, instanceIndex, int, length, max, mix, pow, saturate, select, sin, sqrt, textureStore,
+  uniform, uint, uvec2, vec2, vec3, vec4, instancedArray,
 } from 'three/tsl';
 import {
   HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, StorageTexture, Vector2,
@@ -25,7 +25,10 @@ const u = {
   spread: uniform(0.2),
   spectrumType: uniform(0, 'int'), // 0 = JONSWAP, 1 = Phillips
   time: uniform(0),
+  dt: uniform(0),
   choppiness: uniform(1),
+  foamAmount: uniform(0.5),
+  foamDecay: uniform(1),
 };
 
 // k = 2π(n - N/2)/L, so the spectrum is centred in the grid.
@@ -65,7 +68,7 @@ function spectrumDensity(k: Node<'vec2'>): Node<'float'> {
 }
 
 export class OceanSim {
-  // per cascade: displacement xyz in metres
+  // per cascade: displacement xyz in metres + foam
   readonly displacement: StorageTexture[] = [];
   // per cascade: ∂h/∂x, ∂h/∂z, λ∂Dx/∂x, λ∂Dz/∂z
   readonly derivatives: StorageTexture[] = [];
@@ -87,13 +90,14 @@ export class OceanSim {
       const noise = instancedArray(gaussianPairs(NN, 1337 + c * 7919), 'vec2');
       const h0 = instancedArray(NN, 'vec4'); // h0(k), conj(h0(-k))
       const spectrum = instancedArray(2 * NN, 'vec4'); // 8 real fields packed into 2 grids
+      const foam = instancedArray(NN, 'float');
 
       this.initPasses.push(createInitPass(L, kMin, kMax, noise, h0));
       this.framePasses.push(
         createEvolvePass(L, h0, spectrum),
         createFFTPass(spectrum, 2, false),
         createFFTPass(spectrum, 2, true),
-        createAssemblePass(spectrum, disp, deriv),
+        createAssemblePass(spectrum, foam, disp, deriv),
       );
     }
   }
@@ -107,11 +111,14 @@ export class OceanSim {
     u.spread.value = p.spread;
     u.spectrumType.value = p.spectrum === 'JONSWAP' ? 0 : 1;
     u.choppiness.value = p.choppiness;
+    u.foamAmount.value = p.foamAmount;
+    u.foamDecay.value = p.foamDecay;
     if (spectrumChanged) this.spectrumDirty = true;
   }
 
-  update(time: number): void {
+  update(time: number, dt: number): void {
     u.time.value = time;
+    u.dt.value = dt;
     const passes = this.spectrumDirty ? [...this.initPasses, ...this.framePasses] : this.framePasses;
     this.spectrumDirty = false;
     this.renderer.compute(passes);
@@ -182,8 +189,9 @@ function createEvolvePass(L: number, h0: StorageBufferNode<'vec4'>, spectrum: St
   })().compute(NN);
 }
 
-// After the IFFT: undo the (-1)^(x+y) sign from centring k and apply choppiness.
-function createAssemblePass(spectrum: StorageBufferNode<'vec4'>, disp: StorageTexture, deriv: StorageTexture) {
+// After the IFFT: undo the (-1)^(x+y) sign from centring k, apply choppiness, and add foam
+// where the Jacobian drops (the surface is about to fold over itself).
+function createAssemblePass(spectrum: StorageBufferNode<'vec4'>, foam: StorageBufferNode<'float'>, disp: StorageTexture, deriv: StorageTexture) {
   return Fn(() => {
     const i = instanceIndex;
     const x = i.bitAnd(N - 1);
@@ -195,9 +203,16 @@ function createAssemblePass(spectrum: StorageBufferNode<'vec4'>, disp: StorageTe
 
     const jxx = b.z.mul(lambda);
     const jzz = b.w.mul(lambda);
+    const jxz = a.w.mul(lambda);
+    const jacobian = jxx.add(1).mul(jzz.add(1)).sub(jxz.mul(jxz));
+
+    const threshold = u.foamAmount.mul(0.8).add(0.1);
+    const inject = saturate(threshold.sub(jacobian).div(0.4));
+    const f = max(foam.element(i).mul(exp(u.foamDecay.mul(u.dt).negate())), inject).toVar();
+    foam.element(i).assign(f);
 
     const texel = uvec2(x, y);
-    textureStore(disp, texel, vec4(a.x.mul(lambda), a.y, a.z.mul(lambda), 0));
+    textureStore(disp, texel, vec4(vec3(a.x.mul(lambda), a.y, a.z.mul(lambda)), f));
     textureStore(deriv, texel, vec4(b.x, b.y, jxx, jzz));
   })().compute(NN);
 }

@@ -7,8 +7,12 @@ import { CASCADE_SIZES, FFT_SIZE } from '../sim/params';
 import { skyColor } from './sky';
 import { lighting } from './uniforms';
 
+// big breaking waves make most of the foam, small ripples hardly any
+const FOAM_WEIGHTS = [1.0, 0.35, 0.1];
+
 const DEEP_COLOR = vec3(0.002, 0.016, 0.026);
 const SCATTER_COLOR = vec3(0.02, 0.17, 0.14);
+const FOAM_COLOR = vec3(0.86, 0.9, 0.92);
 
 // Unlit material with all the shading done by hand; three still does tone mapping and sRGB.
 export function createOceanMaterial(displacement: StorageTexture[], derivatives: StorageTexture[], gridSpacing: number, gridRadius: number): MeshBasicNodeMaterial {
@@ -38,11 +42,13 @@ export function createOceanMaterial(displacement: StorageTexture[], derivatives:
   material.colorNode = Fn(() => {
     const deriv = vec3(0).toVar();
     const jac = vec2(0).toVar();
+    const foam = float(0).toVar();
     CASCADE_SIZES.forEach((L, c) => {
       const uv = vBase.div(L);
       const s = texture(derivatives[c]!, uv);
       deriv.addAssign(vec3(s.x, s.y, 0));
       jac.addAssign(s.zw);
+      foam.addAssign(texture(displacement[c]!, uv).w.mul(FOAM_WEIGHTS[c] ?? 0));
     });
 
     // The surface is stretched sideways by the displacement, so divide the slopes by that.
@@ -75,11 +81,17 @@ export function createOceanMaterial(displacement: StorageTexture[], derivatives:
     const glint = sunColor.mul(D.mul(Fh).mul(NdotL).div(max(NdotV, 0.15).mul(4)))
       .mul(overcast.oneMinus().pow(2)).mul(smoothstep(-0.02, 0.05, l.y));
 
+    // Fake subsurface scattering: light coming through tall crests when looking into the sun.
     const ambient = skyColor(vec3(0, 1, 0), false);
-    const sss = pow(NdotV, 2).mul(0.25).add(NdotL.mul(0.08));
+    const height = max(vWorld.y, 0);
+    const backlit = pow(saturate(dot(l, v.negate())), 4).mul(pow(dot(l, n).mul(-0.5).add(0.5), 3));
+    const sss = height.mul(backlit).mul(1.6).add(pow(NdotV, 2).mul(0.25)).add(NdotL.mul(0.08));
     const water = DEEP_COLOR.mul(ambient.mul(2)).add(SCATTER_COLOR.mul(sunColor).mul(sss));
 
-    const color = mix(water, reflected, fresnel).add(glint);
+    let color = mix(water, reflected, fresnel).add(glint);
+
+    const foamLight = sunColor.mul(NdotL.mul(0.6).add(0.25)).add(ambient.mul(0.6));
+    color = mix(color, FOAM_COLOR.mul(foamLight), saturate(foam).mul(0.92));
 
     // Fog goes to 1 before the edge of the mesh, so it fades into the sky dome without a seam.
     const horizDist = length(vWorld.xz.sub(cameraPosition.xz));

@@ -85,15 +85,16 @@ async function main(): Promise<void> {
   renderer.setAnimationLoop((now: number) => {
     const dtMs = now - last;
     last = now;
-    // Clamp dt so coming back to a background tab doesn't jump the waves.
-    if (!params.paused) time += Math.min(dtMs / 1000, 1 / 20) * params.timeScale;
+    // Clamp dt so coming back to a background tab doesn't jump the waves and wipe the foam.
+    const dt = params.paused ? 0 : Math.min(dtMs / 1000, 1 / 20) * params.timeScale;
+    time += dt;
 
     controls.update();
     camera.position.y = Math.max(camera.position.y, MIN_EYE_HEIGHT);
     // The grid follows the camera. Snapping to 25 cm stops the vertices from swimming.
     lighting.gridOrigin.value.set(Math.round(camera.position.x * 4) / 4, Math.round(camera.position.z * 4) / 4);
 
-    sim.update(time);
+    sim.update(time, dt);
     renderer.render(scene, camera);
   });
 }
