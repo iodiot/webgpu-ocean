@@ -6,6 +6,8 @@ import { createSkyDome } from './render/sky';
 import { lighting, updateLighting } from './render/uniforms';
 import { OceanSim } from './sim/OceanSim';
 import { defaultParams } from './sim/params';
+import { createGui, type GuiState } from './ui/gui';
+import { Stats } from './ui/stats';
 
 const GRID_RADIUS = 9000; // metres
 const MIN_EYE_HEIGHT = 2.5;
@@ -17,6 +19,7 @@ function showError(message: string): void {
   $('fallback-reason').textContent = message;
   $('stats').style.display = 'none';
   $('hint').style.display = 'none';
+  document.querySelector<HTMLElement>('.lil-gui')?.style.setProperty('display', 'none');
 }
 
 // three.js quietly falls back to WebGL 2 without WebGPU, but the FFT needs compute shaders,
@@ -31,7 +34,6 @@ async function getAdapterName(): Promise<string> {
 
 async function main(): Promise<void> {
   const adapterName = await getAdapterName();
-  console.log('adapter:', adapterName);
 
   const renderer = new WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
   await renderer.init();
@@ -45,6 +47,8 @@ async function main(): Promise<void> {
   document.body.prepend(renderer.domElement);
 
   const params = defaultParams();
+  const state: GuiState = { preset: 'Breeze' };
+
   const sim = new OceanSim(renderer);
   const apply = (spectrumChanged: boolean) => {
     sim.setParams(params, spectrumChanged);
@@ -67,6 +71,9 @@ async function main(): Promise<void> {
   controls.minDistance = 6;
   controls.maxDistance = 500;
   controls.maxPolarAngle = Math.PI / 2 - 0.01;
+
+  const stats = new Stats($('stats'), adapterName);
+  createGui(params, state, apply);
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Space') {
@@ -96,6 +103,7 @@ async function main(): Promise<void> {
 
     sim.update(time, dt);
     renderer.render(scene, camera);
+    stats.frame(dtMs, renderer.info.render.triangles, state.preset, params.paused);
   });
 }
 
