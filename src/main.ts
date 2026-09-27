@@ -5,7 +5,7 @@ import { createOceanMaterial } from './render/oceanMaterial';
 import { createSkyDome } from './render/sky';
 import { lighting, updateLighting } from './render/uniforms';
 import { OceanSim } from './sim/OceanSim';
-import { defaultParams } from './sim/params';
+import { defaultParams, PRESETS, type PresetName } from './sim/params';
 import { createGui, type GuiState } from './ui/gui';
 import { Stats } from './ui/stats';
 
@@ -48,6 +48,11 @@ async function main(): Promise<void> {
 
   const params = defaultParams();
   const state: GuiState = { preset: 'Breeze' };
+  const preset = new URLSearchParams(location.search).get('preset');
+  if (preset && preset in PRESETS) {
+    state.preset = preset as PresetName;
+    Object.assign(params, PRESETS[state.preset]);
+  }
 
   const sim = new OceanSim(renderer);
   const apply = (spectrumChanged: boolean) => {
