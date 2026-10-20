@@ -1,6 +1,6 @@
 # WebGPU Ocean
 
-FFT ocean in Three.js and WebGPU. Three wave cascades from 250 m swell down to centimetre ripples, Jacobian foam, GGX sun glint and Calm / Breeze / Storm presets.
+An ocean simulated on the GPU with Three.js and WebGPU. Waves from 250 m swells down to ripples a few centimetres long, foam where crests break, sun glints and a sky that matches the water. Three sea states to pick from: Calm, Breeze and Storm.
 
 **[Live demo](https://iodiot.github.io/webgpu-ocean/)** (try [`?preset=Storm`](https://iodiot.github.io/webgpu-ocean/?preset=Storm); needs WebGPU: Chrome/Edge 113+, Safari 26+, Firefox 141+ on Windows)
 
